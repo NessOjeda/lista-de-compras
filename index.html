@@ -112,7 +112,7 @@ async function write(id,data){
   if(!ready)return false;
   const old=items[id];
   if(data)items[id]=data;else delete items[id];
-  render();later();
+  render();
   if(!col)return true;
   try{data?await col.doc(id).set(data):await col.doc(id).delete();return true}
   catch(e){if(old)items[id]=old;else delete items[id];render();$('msg').textContent='No se pudo guardar. Revisa tu internet o pide permiso para editar.';return false}
