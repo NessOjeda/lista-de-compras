@@ -41,7 +41,7 @@ li{display:flex;gap:14px;align-items:center;padding:10px 14px}li+li{border-top:1
 footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:24px 24px 0 0;box-shadow:0 -10px 34px -16px #0006;padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px))}
 footer>*{max-width:528px;margin-left:auto;margin-right:auto}
 footer p{margin-top:0;margin-bottom:10px;font-size:13px;text-align:center}
-form{display:grid;grid-template-columns:1fr 56px;gap:8px}#new{grid-column:1}#mic{grid-column:2;grid-row:1;padding:0;display:grid;place-items:center;background:var(--lime);border-color:var(--lime);color:#10240f;border-radius:50%;min-height:56px}
+form{display:grid;grid-template-columns:1fr 56px;gap:8px}#new{grid-column:1}#sf{grid-template-columns:1fr auto}#sf .main{grid-column:auto}#mic{grid-column:2;grid-row:1;padding:0;display:grid;place-items:center;background:var(--lime);border-color:var(--lime);color:#10240f;border-radius:50%;min-height:56px}
 #mic.on{background:var(--red);border-color:var(--red);color:#fff}#qty{grid-column:1/-1;grid-row:3;display:none}form .main{grid-column:1/-1}
 dialog{border:0;border-radius:24px;background:var(--card);color:var(--ink);width:min(94vw,420px);padding:22px}
 dialog::backdrop{background:#04140ca6;backdrop-filter:blur(4px)}
@@ -55,6 +55,8 @@ dialog::backdrop{background:#04140ca6;backdrop-filter:blur(4px)}
 .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.meta>*{width:100%;min-height:46px;border-radius:12px;background:var(--bg)}
 .hint{margin:8px 2px 0;font-size:13px;color:var(--soft);display:flex;justify-content:space-between;gap:8px}
 .cart .meta{opacity:.75}
+.find{width:100%;margin-top:8px;min-height:44px;color:var(--brand);background:none}
+#find{max-height:85vh}#found{margin-top:12px;border:1px solid var(--line)}#found button{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid var(--line)}#found small{display:block;color:var(--soft);font-weight:500}
 </style>
 </head>
 <body>
@@ -76,6 +78,7 @@ dialog::backdrop{background:#04140ca6;backdrop-filter:blur(4px)}
 <label for="eq">Cantidad</label><input id="eq">
 <div class="row"><button id="del" style="color:var(--red)">Eliminar</button><button id="close">Cancelar</button><button id="save" class="main">Guardar</button></div>
 </dialog>
+<dialog id="find"><form id="sf"><input id="sq" aria-label="Buscar en tiendas"><button class="main">Buscar</button></form><p id="smsg" role="status"></p><ul id="found"></ul><div class="row"><button id="sclose">Cerrar</button></div></dialog>
 <script>
 const $=id=>document.getElementById(id);
 let items={},col=null,ready=false,cur=null,store='';
@@ -117,8 +120,26 @@ function card(id,it){
   const v=(it.prices||{})[storeOf(it)];price.value=v?money(v):'';
   price.onchange=()=>{const cur=items[id],s=storeOf(cur),x=+price.value.replace(/\D/g,'');if(!s){price.value='';$('msg').textContent='Primero elige la tienda.';return}
     const prices={...cur.prices};x?prices[s]=x:delete prices[s];const next={...cur,store:s,prices};price.value=x?money(x):'';write(id,next,true);hint(h,next)};
-  meta.append(sel,price);hint(h,it);li.append(top,meta,h);return li
+  meta.append(sel,price);hint(h,it);const f=el('button','Buscar precios en tiendas','find');f.onclick=()=>search(id);
+  li.append(top,meta,h,f);return li
 }
+let target=null,asked=0;
+function search(id){target=id;$('sq').value=items[id].name;$('find').showModal();lookup()}
+async function lookup(){
+  const q=$('sq').value.trim(),turn=++asked;if(!q)return;
+  $('found').replaceChildren();$('smsg').textContent='Buscando en Olímpica y D1…';
+  try{
+    const r=await (await fetch(API+'?k='+encodeURIComponent(clave)+'&q='+encodeURIComponent(q))).json();
+    if(turn!==asked)return;
+    if(!r.resultados){$('smsg').textContent='Falta actualizar Apps Script con el buscador.';return}
+    $('smsg').textContent=r.resultados.length?'Precios de internet, del más barato al más caro. Revisa el tamaño.':'No encontré productos. Prueba con otra palabra.';
+    r.resultados.forEach(x=>{const b=el('button',''),n=el('span',x.nombre);n.append(el('small',x.tienda));b.append(n,el('b',money(x.precio)));
+      b.onclick=()=>{const it=items[target];if(it)write(target,{...it,name:x.nombre,qty:'1',store:x.tienda,prices:{[x.tienda]:x.precio}});$('find').close()};
+      $('found').append(b)})
+  }catch(e){if(turn===asked)$('smsg').textContent='No se pudo buscar. Intenta de nuevo.'}
+}
+$('sf').onsubmit=e=>{e.preventDefault();lookup()};
+$('sclose').onclick=()=>$('find').close();
 function render(){
   const all=stores();
   $('store').replaceChildren(new Option('Cualquiera',''),...all.map(s=>new Option(s,s)));$('store').value=store;
