@@ -57,10 +57,16 @@ dialog::backdrop{background:#2a1a5580;backdrop-filter:blur(4px)}
 footer{left:50%;right:auto;transform:translateX(-50%);bottom:16px;width:min(760px,92vw);border-radius:26px;padding:12px}footer p{display:none}
 #add{grid-template-columns:1fr 56px 150px}#add .main{grid-column:3;grid-row:1}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.acts{display:flex;gap:8px;margin-top:10px}.acts .find{margin:0;flex:1}.del{color:var(--red);min-height:46px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top,0px));z-index:9;display:flex;gap:12px;align-items:center;background:var(--ink);color:#fff;border-radius:99px;padding:6px 8px 6px 18px;width:max-content;max-width:94vw}#toast button{color:var(--ink);min-height:44px;border-radius:99px}
+#filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}#filters select{width:100%}
+.htop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.htop h1{margin:0}#scan{border:0;border-radius:99px;min-height:44px;color:var(--brand)}
+#rec{max-height:86vh}#rec input{width:100%}#rows{display:block}#rows li{border:1px solid var(--line);border-radius:18px;padding:12px;margin-top:10px}#rows select{width:100%;margin:6px 0}#rows small{color:var(--soft)}
+.chip{display:flex;border:1px solid var(--line);border-radius:99px;background:var(--card);overflow:hidden}.chips .chip button{border:0;border-radius:0}.chips .chip button+button{color:var(--red);padding:8px 16px;border-left:1px solid var(--line);font-size:20px}
 </style>
 </head>
 <body>
-<header><h1>Lista de mercado</h1><div id="total"></div><div id="bar"><i></i></div></header>
+<header><div class="htop"><h1>Lista de mercado</h1><button type="button" id="scan">Escanear factura</button></div><input type="file" id="photo" accept="image/*" hidden><div id="total"></div><div id="bar"><i></i></div></header>
 <main>
 <p id="msg" role="status">Cargando…</p>
 <div class="pick"><label for="store">¿En qué tienda estás?</label><select id="store"></select></div>
@@ -78,7 +84,9 @@ footer{left:50%;right:auto;transform:translateX(-50%);bottom:16px;width:min(760p
 <label for="eq">Cantidad</label><input id="eq">
 <div class="row"><button id="del" style="color:var(--red)">Eliminar</button><button id="close">Cancelar</button><button id="save" class="main">Guardar</button></div>
 </dialog>
-<dialog id="find"><div class="bartop"><div class="title"><span>Precios en pesos (COP)</span><button type="button" id="sclose" aria-label="Cerrar">×</button></div><form id="sf"><input id="sq" aria-label="Buscar en tiendas"><button class="main">Buscar</button></form></div><p id="smsg" role="status"></p><ul id="found"></ul></dialog>
+<div id="toast" role="status" hidden><span></span><button type="button">Deshacer</button></div>
+<dialog id="rec"><div class="title"><span>Revisa la factura</span></div><p id="rmsg" role="status"></p><label for="rt">Tienda</label><input id="rt" list="shops"><datalist id="shops"></datalist><ul id="rows"></ul><div class="row"><button type="button" id="rclose">Cancelar</button><button type="button" id="rsave" class="main">Guardar precios</button></div></dialog>
+<dialog id="find"><div class="bartop"><div class="title"><span>Precios en pesos (COP)</span><button type="button" id="sclose" aria-label="Cerrar">×</button></div><form id="sf"><input id="sq" aria-label="Buscar en tiendas"><button class="main">Buscar</button></form><div id="filters"><select id="fs" aria-label="Filtrar por tienda"></select><select id="fz" aria-label="Filtrar por peso o litros"></select></div></div><p id="smsg" role="status"></p><ul id="found"></ul></dialog>
 <script>
 const $=id=>document.getElementById(id);
 let items={},col=null,ready=false,cur=null,store='';
@@ -107,7 +115,7 @@ function card(id,it){
   const c=el('button',it.status==='cart'?'✓':'','check');
   c.setAttribute('aria-label',(it.status==='cart'?'Devolver a la lista: ':'Echar al carrito: ')+it.name);
   c.onclick=()=>write(id,{...items[id],status:it.status==='cart'?'pending':'cart'});
-  const name=el('button','','name'),[n,unit]=split(it.qty);name.append(el('b',it.name));if(unit)name.append(el('small',unit));name.onclick=()=>edit(id);
+  const name=el('button','','name'),[n,unit]=split(it.qty);name.append(el('b',cap(it.name)));if(unit)name.append(el('small',unit));name.onclick=()=>edit(id);
   const step=el('div','','step');
   const btn=(t,d,label)=>{const b=el('button',t);b.setAttribute('aria-label',label+' '+it.name);b.onclick=()=>{const [m,u]=split(items[id].qty);write(id,{...items[id],qty:[Math.max(m+d,Math.min(m,1)),u].join(' ').trim()})};return b};
   const minus=btn('−',-1,'Menos');minus.disabled=n<=1;
@@ -121,25 +129,101 @@ function card(id,it){
   price.onchange=()=>{const cur=items[id],s=storeOf(cur),x=+price.value.replace(/\D/g,'');if(!s){price.value='';$('msg').textContent='Primero elige la tienda.';return}
     const prices={...cur.prices};x?prices[s]=x:delete prices[s];const next={...cur,store:s,prices};price.value=x?money(x):'';write(id,next,true);hint(h,next)};
   meta.append(sel,price);hint(h,it);const f=el('button','Buscar precios en tiendas','find');f.onclick=()=>search(id);
-  li.append(top,meta,h,f);return li
+  const acts=el('div','','acts'),d=el('button','Eliminar','del');d.setAttribute('aria-label','Eliminar '+it.name);d.onclick=()=>remove(id);acts.append(f,d);
+  li.append(top,meta,h,acts);return li
 }
 let target=null,asked=0;
 function search(id){target=id;$('sq').value=items[id].name;$('find').showModal();lookup()}
 async function lookup(){
   const q=$('sq').value.trim(),turn=++asked;if(!q)return;
-  $('found').replaceChildren();$('smsg').textContent='Buscando en Olímpica y D1…';
+  results=[];options();show();$('smsg').textContent='Buscando en Olímpica y D1…';
   try{
     const r=await (await fetch(API+'?k='+encodeURIComponent(clave)+'&q='+encodeURIComponent(q))).json();
     if(turn!==asked)return;
     if(!r.resultados){$('smsg').textContent='Falta actualizar Apps Script con el buscador.';return}
     $('smsg').textContent=r.resultados.length?'Precios de internet, del más barato al más caro. Revisa el tamaño.':'No encontré productos. Prueba con otra palabra.';
-    r.resultados.forEach(x=>{const b=el('button',''),n=el('span',x.nombre);n.append(el('small',x.tienda));b.append(n,el('b',money(x.precio)));
-      b.onclick=()=>{const it=items[target];if(it)write(target,{...it,name:x.nombre,qty:'1',store:x.tienda,prices:{[x.tienda]:x.precio}});$('find').close()};
-      $('found').append(b)})
+    results=r.resultados;options();show()
   }catch(e){if(turn===asked)$('smsg').textContent='No se pudo buscar. Intenta de nuevo.'}
 }
 $('sf').onsubmit=e=>{e.preventDefault();lookup()};
 $('sclose').onclick=()=>$('find').close();
+const SMALL=['de','del','la','el','los','las','con','en','y','o','x','para','sin','al','a'];
+function cap(t){return String(t).trim().toLocaleLowerCase('es').split(/\s+/).map((w,i)=>/^\d*(g|gr|grs|kg|ml|cc|lb)$/.test(w)||(i&&SMALL.includes(w))?w:w==='l'?'L':w.charAt(0).toLocaleUpperCase('es')+w.slice(1)).join(' ')}
+function size(name){
+  const m=String(name).match(/(\d+(?:[.,]\d+)?)\s*(kg|kilos?|gramos?|grs?|g|mililitros?|ml|cc|litros?|lts?|l|libras?|lb)(?![a-záéíóúñ])/i);if(!m)return null;
+  const u=m[2].toLowerCase();let n=/^\d+[.,]\d{3}$/.test(m[1])?+m[1].replace(/\D/g,''):+m[1].replace(',','.');
+  const vol=/^(ml|mili|cc|l)/.test(u)&&!/^(lb|libra)/.test(u);
+  if(/^(k|litro|lt|l$)/.test(u))n*=1000;else if(/^(lb|libra)/.test(u))n*=500;
+  const t=n>=1000?String(n/1000).replace('.',',')+(vol?' L':' kg'):n+(vol?' ml':' g');
+  return {n,vol,t}
+}
+let results=[];
+function options(){
+  const shops=[...new Set(results.map(x=>x.tienda))];
+  $('fs').replaceChildren(new Option('Todas las tiendas',''),...shops.map(t=>new Option(t,t)));
+  const found=new Map();results.forEach(x=>{const z=size(x.nombre);if(z)found.set(z.t,z)});
+  $('fz').replaceChildren(new Option('Todos los tamaños',''));
+  [['Peso',false],['Litros',true]].forEach(([label,vol])=>{
+    const list=[...found.values()].filter(z=>z.vol===vol).sort((a,b)=>a.n-b.n);if(!list.length)return;
+    const g=document.createElement('optgroup');g.label=label;g.append(...list.map(z=>new Option(z.t,z.t)));$('fz').append(g)})
+}
+function show(){
+  const t=$('fs').value,z=$('fz').value,list=results.filter(x=>(!t||x.tienda===t)&&(!z||size(x.nombre)?.t===z));
+  $('found').replaceChildren();
+  list.forEach(x=>{const b=el('button',''),n=el('span',cap(x.nombre));n.append(el('small',x.tienda));b.append(n,el('b',money(x.precio)));
+    b.onclick=()=>{const it=items[target];if(it)write(target,{...it,name:cap(x.nombre),qty:'1',store:x.tienda,prices:{[x.tienda]:x.precio}});$('find').close()};
+    $('found').append(b)});
+  if(results.length&&!list.length)$('found').append(el('p','No hay productos con esos filtros.'))
+}
+$('fs').onchange=$('fz').onchange=show;
+let undoTimer;
+function remove(id){
+  const old=items[id];write(id,null);
+  const t=$('toast');t.querySelector('span').textContent=cap(old.name)+' eliminado';t.hidden=false;
+  t.querySelector('button').onclick=()=>{t.hidden=true;write(id,old)};
+  clearTimeout(undoTimer);undoTimer=setTimeout(()=>t.hidden=true,8000)
+}
+let bill=[],billDate='',scan=0;
+const words=t=>key(t).split(/[^a-z0-9]+/).filter(w=>w.length>2);
+function match(name){const have=words(name);let top='',score=.5;Object.entries(items).forEach(([id,it])=>{const w=words(it.name),v=w.filter(x=>have.includes(x)).length/(w.length||1);if(v>score){score=v;top=id}});return top}
+async function shrink(file){
+  const img=await createImageBitmap(file),k=Math.min(1,1800/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8).split(',')[1]
+}
+const send=async body=>(await fetch(API,{method:'POST',body:JSON.stringify({k:clave,...body})})).json();
+$('scan').onclick=()=>$('photo').click();
+$('photo').onchange=async()=>{
+  const file=$('photo').files[0];$('photo').value='';if(!file)return;
+  const turn=++scan;bill=[];$('rows').replaceChildren();$('rt').value='';$('rsave').disabled=true;$('rmsg').textContent='Leyendo la factura…';$('rec').showModal();
+  try{
+    const r=await send({factura:await shrink(file)});
+    if(turn!==scan)return;
+    if(!r.productos){$('rmsg').textContent=r.error||'Falta actualizar Apps Script.';return}
+    const t=cap(r.tienda||'');$('rt').value=stores().find(x=>key(t).includes(key(x)))||t;billDate=r.fecha||new Date().toISOString().slice(0,10);
+    $('shops').replaceChildren(...stores().map(x=>new Option(x)));
+    r.productos.forEach(x=>{
+      const li=el('li',''),sel=document.createElement('select'),price=document.createElement('input'),old=el('small','');
+      sel.append(new Option('No guardar',''),new Option('Agregar como nuevo','+'),...Object.entries(items).map(([id,it])=>new Option('Es: '+cap(it.name),id)));
+      sel.value=match(x.nombre)||'+';price.inputMode='numeric';price.value=Math.round(x.precio_unitario)||'';price.setAttribute('aria-label','Precio');
+      const prev=()=>{const it=items[sel.value],v=it&&(it.prices||{})[$('rt').value];old.textContent=v?'Precio anterior: '+money(v):''};sel.onchange=prev;prev();
+      li.append(el('b',cap(x.nombre)),sel,price,old);$('rows').append(li);bill.push({x,sel,price})
+    });
+    $('rmsg').textContent=bill.length?'Compara con el papel y corrige lo que esté mal.':'No encontré productos. Toma otra foto con buena luz.';$('rsave').disabled=!bill.length
+  }catch(e){if(turn===scan)$('rmsg').textContent='No se pudo leer. Intenta con otra foto.'}
+};
+$('rclose').onclick=()=>{scan++;$('rec').close()};
+$('rsave').onclick=async()=>{
+  const shop=$('rt').value.trim();if(!shop){$('rmsg').textContent='Escribe la tienda.';return}
+  $('rsave').disabled=true;const history=[];let ok=true;
+  for(const {x,sel,price} of bill){
+    const v=+price.value.replace(/\D/g,'');if(!sel.value||!v)continue;
+    const id=sel.value==='+'?crypto.randomUUID():sel.value,it=items[id]||{name:x.nombre,qty:String(x.cantidad||1),prices:{}};
+    ok=await write(id,{...it,store:shop,prices:{...it.prices,[shop]:v},status:'done'})&&ok;
+    history.push([billDate,shop,x.nombre,x.cantidad||1,v])
+  }
+  try{if(history.length&&!(await send({historial:history})).ok)ok=false}catch(e){ok=false}
+  if(ok)$('rec').close();else{$('rmsg').textContent='No todo se guardó. Toca Guardar otra vez.';$('rsave').disabled=false}
+};
 function render(){
   const all=stores();
   $('store').replaceChildren(new Option('Cualquiera',''),...all.map(s=>new Option(s,s)));$('store').value=store;
@@ -147,7 +231,7 @@ function render(){
   let n={pending:0,cart:0,done:0};
   Object.entries(items).sort((a,b)=>a[1].name.localeCompare(b[1].name,'es')).forEach(([id,it])=>{
     n[it.status]++;
-    if(it.status==='done'){const b=el('button','+ '+it.name);b.onclick=()=>write(id,{...it,status:'pending'});$('done').append(b);return}
+    if(it.status==='done'){const chip=el('div','','chip'),b=el('button','+ '+cap(it.name)),x=el('button','×');b.onclick=()=>write(id,{...items[id],status:'pending'});x.setAttribute('aria-label','Eliminar '+it.name);x.onclick=()=>remove(id);chip.append(b,x);$('done').append(chip);return}
     $(it.status).append(card(id,it))
   });
   $('h1').textContent='Falta por comprar ('+n.pending+')';
@@ -157,6 +241,7 @@ function render(){
   totals()
 }
 async function write(id,data,quiet){
+  if(data)data={...data,name:cap(data.name)};
   if(!ready)return false;
   const old=items[id];
   if(data)items[id]=data;else delete items[id];
@@ -213,31 +298,51 @@ $('finish').onclick=()=>Object.entries(items).filter(([,i])=>i.status==='cart').
 $('store').onchange=()=>{store=$('store').value;try{localStorage.setItem('tienda',store)}catch(e){}render()};
 // Pega aquí la URL de tu Apps Script (termina en /exec)
 const API='https://script.google.com/macros/s/AKfycbxluc5jfXCa135CN0R60D4PnGS2y_vcz2m2IiUCOl8E8X6vH9G4z8wODLwRWlujMgfThQ/exec';
-let clave='',saving=0,changes=0,queue=Promise.resolve();
+let clave='',changes=0,sending=false;
+const read=k=>{try{return JSON.parse(localStorage.getItem(k))||{}}catch(e){return {}}};
+const keep=(k,v)=>{try{localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v))}catch(e){}};
 try{clave=localStorage.getItem('clave')||''}catch(e){}
-function askKey(){clave=(prompt('Escribe la clave de la familia')||'').trim();try{localStorage.setItem('clave',clave)}catch(e){}}
-function post(id,data){
-  saving++;changes++;
-  const job=queue.then(async()=>{
-    const r=await (await fetch(API,{method:'POST',body:JSON.stringify({k:clave,id,data})})).json();
-    if(r.error)throw r.error
-  }).finally(()=>saving--);
-  queue=job.catch(()=>{});return job
+const queue=read('cola');
+function askKey(){clave=(prompt('Escribe la clave de la familia')||'').trim();keep('clave',clave)}
+function status(){const n=Object.keys(queue).length;$('msg').textContent=navigator.onLine?(n?'Enviando cambios…':''):'Sin internet. '+(n?n+' cambios guardados en este equipo.':'Puedes seguir marcando.')}
+async function post(id,data){queue[id]=data;changes++;keep('cola',queue);keep('items',items);status();flush()}
+async function flush(){
+  if(sending||!navigator.onLine)return;
+  sending=true;
+  try{
+    for(let ids;(ids=Object.keys(queue)).length;){
+      const id=ids[0],data=queue[id];
+      const r=await (await fetch(API,{method:'POST',body:JSON.stringify({k:clave,id,data})})).json();
+      if(r.error){if(r.error==='clave')askKey();throw r.error}
+      if(queue[id]===data){delete queue[id];keep('cola',queue)}
+    }
+    status()
+  }catch(e){$('msg').textContent='Cambios guardados aquí. Se enviarán cuando haya conexión.'}
+  sending=false
 }
+const busy=()=>document.activeElement.closest?.('li input,li select');
 async function load(){
-  if(saving||document.hidden||document.activeElement.closest?.('li input,li select'))return;
+  if(document.hidden||busy())return;
+  await flush();
   const before=changes;
   try{
     const r=await (await fetch(API+'?k='+encodeURIComponent(clave),{cache:'no-store'})).json();
-    if(r.error){ready=false;askKey();$('msg').textContent='Clave incorrecta. Cierra y vuelve a abrir si no aparece la lista.';return}
-    if(saving||before!==changes||document.activeElement.closest?.('li input,li select'))return;
-    items=r.items;ready=true;$('msg').textContent='';render()
-  }catch(e){$('msg').textContent='Sin conexión. Reintentando…'}
+    if(r.error){askKey();$('msg').textContent='Clave incorrecta. Cierra y vuelve a abrir.';return}
+    if(before!==changes||sending||busy())return;
+    items=r.items;
+    Object.entries(queue).forEach(([id,d])=>d?items[id]=d:delete items[id]);
+    keep('items',items);ready=true;status();render()
+  }catch(e){status();if(navigator.onLine)$('msg').textContent='No se pudo conectar. Reintentando…'}
 }
 col={doc:id=>({set:d=>post(id,d),delete:()=>post(id,null)})};
-render();$('msg').textContent='Cargando…';
+items=read('items');Object.entries(queue).forEach(([id,d])=>d?items[id]=d:delete items[id]);
+ready=Object.keys(items).length>0||!navigator.onLine;
+render();status();
 if(!clave)askKey();
-load();setInterval(load,10000);document.addEventListener('visibilitychange',load);
+load();setInterval(load,10000);
+document.addEventListener('visibilitychange',load);
+addEventListener('online',load);addEventListener('offline',status);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
 </html>
