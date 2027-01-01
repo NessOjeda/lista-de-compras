@@ -48,6 +48,13 @@ dialog::backdrop{background:#04140ca6;backdrop-filter:blur(4px)}
 .row{display:flex;gap:8px;margin-top:16px}.row>*{flex:1;padding-inline:8px}
 #msg{color:var(--red);font-weight:700;margin:10px 4px}#msg:empty{display:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.card{display:block;padding:14px}.top{display:flex;align-items:center;gap:12px}
+.step{display:flex;align-items:center;border:1px solid var(--line);border-radius:99px;flex:none;background:var(--bg)}
+.step button{border:0;background:none;min-height:44px;width:44px;padding:0;font-size:22px;color:var(--brand)}.step button:disabled{opacity:.3;cursor:default}
+.step span{min-width:28px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.meta>*{width:100%;min-height:46px;border-radius:12px;background:var(--bg)}
+.hint{margin:8px 2px 0;font-size:13px;color:var(--soft);display:flex;justify-content:space-between;gap:8px}
+.cart .meta{opacity:.75}
 </style>
 </head>
 <body>
@@ -67,9 +74,6 @@ dialog::backdrop{background:#04140ca6;backdrop-filter:blur(4px)}
 <dialog id="dlg">
 <label for="en">Producto</label><input id="en">
 <label for="eq">Cantidad</label><input id="eq">
-<label for="es">Tienda</label><input id="es" list="stores" placeholder="Éxito, Olímpica, D1…"><datalist id="stores"></datalist>
-<label for="ep">Precio por unidad en esa tienda ($)</label><input id="ep" inputmode="numeric">
-<p id="prices"></p>
 <div class="row"><button id="del" style="color:var(--red)">Eliminar</button><button id="close">Cancelar</button><button id="save" class="main">Guardar</button></div>
 </dialog>
 <script>
@@ -77,42 +81,65 @@ const $=id=>document.getElementById(id);
 let items={},col=null,ready=false,cur=null,store='';
 try{store=localStorage.getItem('tienda')||''}catch(e){}
 const money=n=>'$'+Math.round(n).toLocaleString('es-CO');
-const num=q=>parseFloat(String(q).replace(',','.'))||1;
+const W={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,quince:15,veinte:20,medio:.5,media:.5};
+function split(q){const m=String(q||'').trim().match(/^(\d+(?:[.,]\d+)?|[a-z]+)?\s*(.*)$/i),w=m&&m[1];const n=w?(W[w.toLowerCase()]??parseFloat(w.replace(',','.'))):1;return isNaN(n)?[1,String(q).trim()]:[n,m[2]]}
+const num=q=>split(q)[0];
+const storeOf=it=>it.store||store||(best(it)||[''])[0];
 const key=s=>s.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const best=it=>Object.entries(it.prices||{}).sort((a,b)=>a[1]-b[1])[0];
 function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
-function stores(){return [...new Set(['Éxito','Olímpica','D1','Ara',...Object.values(items).flatMap(i=>Object.keys(i.prices||{}))])]}
+function stores(){return [...new Set(['Éxito','Olímpica','D1','Makro','Ara',...Object.values(items).flatMap(i=>[...Object.keys(i.prices||{}),i.store]).filter(Boolean)])]}
+function totals(){
+  let total=0,missing=0,c=0,p=0;
+  Object.values(items).forEach(it=>{if(it.status==='done')return;it.status==='cart'?c++:p++;const v=(it.prices||{})[storeOf(it)];v?total+=v*num(it.qty):missing++});
+  $('total').replaceChildren(el('span',c+' de '+(c+p)+' en el carrito'+(missing?', '+missing+' sin precio':'')),el('span',money(total)));
+  $('bar').firstChild.style.width=(c+p?100*c/(c+p):0)+'%'
+}
+function hint(box,it){
+  const s=storeOf(it),v=(it.prices||{})[s],low=best(it);
+  box.replaceChildren(el('span',low&&v&&low[1]<v?'Más barato en '+low[0]+': '+money(low[1]):''),el('b',v?money(v*num(it.qty)):''))
+}
+function card(id,it){
+  const li=el('li','',it.status+' card'),top=el('div','','top'),meta=el('div','','meta'),h=el('div','','hint');
+  const c=el('button',it.status==='cart'?'✓':'','check');
+  c.setAttribute('aria-label',(it.status==='cart'?'Devolver a la lista: ':'Echar al carrito: ')+it.name);
+  c.onclick=()=>write(id,{...items[id],status:it.status==='cart'?'pending':'cart'});
+  const name=el('button','','name'),[n,unit]=split(it.qty);name.append(el('b',it.name));if(unit)name.append(el('small',unit));name.onclick=()=>edit(id);
+  const step=el('div','','step');
+  const btn=(t,d,label)=>{const b=el('button',t);b.setAttribute('aria-label',label+' '+it.name);b.onclick=()=>{const [m,u]=split(items[id].qty);write(id,{...items[id],qty:[Math.max(m+d,Math.min(m,1)),u].join(' ').trim()})};return b};
+  const minus=btn('−',-1,'Menos');minus.disabled=n<=1;
+  step.append(minus,el('span',String(n).replace('.',',')),btn('+',1,'Más'));
+  top.append(c,name,step);
+  const sel=document.createElement('select');sel.setAttribute('aria-label','Tienda de '+it.name);
+  sel.append(new Option('Elegir tienda',''),...stores().map(x=>new Option(x,x)),new Option('Otra tienda…','+'));sel.value=storeOf(it);
+  sel.onchange=()=>{let v=sel.value;if(v==='+')v=(prompt('Nombre de la tienda')||'').trim();write(id,{...items[id],store:v})};
+  const price=document.createElement('input');price.inputMode='numeric';price.placeholder='$ por unidad';price.setAttribute('aria-label','Precio por unidad de '+it.name);
+  const v=(it.prices||{})[storeOf(it)];price.value=v?money(v):'';
+  price.onchange=()=>{const cur=items[id],s=storeOf(cur),x=+price.value.replace(/\D/g,'');if(!s){price.value='';$('msg').textContent='Primero elige la tienda.';return}
+    const prices={...cur.prices};x?prices[s]=x:delete prices[s];const next={...cur,store:s,prices};price.value=x?money(x):'';write(id,next,true);hint(h,next)};
+  meta.append(sel,price);hint(h,it);li.append(top,meta,h);return li
+}
 function render(){
   const all=stores();
   $('store').replaceChildren(new Option('Cualquiera',''),...all.map(s=>new Option(s,s)));$('store').value=store;
-  $('stores').replaceChildren(...all.map(s=>new Option(s)));
   $('pending').replaceChildren();$('cart').replaceChildren();$('done').replaceChildren();
-  let total=0,missing=0,n={pending:0,cart:0,done:0};
+  let n={pending:0,cart:0,done:0};
   Object.entries(items).sort((a,b)=>a[1].name.localeCompare(b[1].name,'es')).forEach(([id,it])=>{
     n[it.status]++;
     if(it.status==='done'){const b=el('button','+ '+it.name);b.onclick=()=>write(id,{...it,status:'pending'});$('done').append(b);return}
-    const li=el('li','',it.status),c=el('button',it.status==='cart'?'✓':'','check');
-    c.setAttribute('aria-label',(it.status==='cart'?'Devolver a la lista: ':'Echar al carrito: ')+it.name);
-    c.onclick=()=>write(id,{...it,status:it.status==='cart'?'pending':'cart'});
-    const low=best(it),here=store?(it.prices||{})[store]:low&&low[1];
-    let info=[it.qty];
-    if(here!=null){info.push(money(here));total+=here*num(it.qty)}else missing++;
-    if(low&&(!store||here==null||low[1]<here))info.push('más barato en '+low[0]+': '+money(low[1]));
-    const b=el('button','','name');b.append(el('b',it.name),el('small',info.filter(Boolean).join(', ')));b.onclick=()=>edit(id);
-    li.append(c,b);$(it.status).append(li)
+    $(it.status).append(card(id,it))
   });
   $('h1').textContent='Falta por comprar ('+n.pending+')';
   $('h2').textContent='En el carrito ('+n.cart+')';
   $('h2').hidden=!n.cart;$('finish').hidden=!n.cart;$('h3').hidden=!n.done;
   if(!n.pending)$('pending').append(el('p',n.cart?'¡No falta nada! Ya puedes pagar.':'La lista está vacía. Agrega el primer producto abajo.'));
-  $('total').replaceChildren(el('span',n.cart+' de '+(n.pending+n.cart)+' en el carrito'+(missing?', '+missing+' sin precio':'')),el('span',money(total)));
-  $('bar').firstChild.style.width=(n.pending+n.cart?100*n.cart/(n.pending+n.cart):0)+'%'
+  totals()
 }
-async function write(id,data){
+async function write(id,data,quiet){
   if(!ready)return false;
   const old=items[id];
   if(data)items[id]=data;else delete items[id];
-  render();
+  quiet?totals():render();
   if(!col)return true;
   try{data?await col.doc(id).set(data):await col.doc(id).delete();return true}
   catch(e){if(old)items[id]=old;else delete items[id];render();$('msg').textContent='No se pudo guardar. Revisa tu internet o pide permiso para editar.';return false}
@@ -155,19 +182,10 @@ $('mic').onclick=()=>{
   rec.onend=()=>{if(!failed)mode(false)};
   rec.start()
 };
-function fill(){const p=items[cur].prices||{};$('ep').value=p[$('es').value.trim()]??''}
-function edit(id){
-  cur=id;const it=items[id];$('en').value=it.name;$('eq').value=it.qty||'';$('es').value=store;fill();
-  $('prices').textContent=Object.entries(it.prices||{}).sort((a,b)=>a[1]-b[1]).map(([s,p])=>s+' '+money(p)).join(' | ');
-  $('del').textContent='Eliminar';$('dlg').showModal()
-}
-$('es').oninput=fill;
+function edit(id){cur=id;$('en').value=items[id].name;$('eq').value=items[id].qty||'';$('del').textContent='Eliminar';$('dlg').showModal()}
 $('close').onclick=()=>$('dlg').close();
 $('save').onclick=()=>{
-  const it=items[cur];if(!it)return $('dlg').close();
-  const prices={...it.prices},s=$('es').value.trim(),p=+$('ep').value.replace(/\D/g,'');
-  if(s&&p)prices[s]=p;
-  write(cur,{...it,name:$('en').value.trim()||it.name,qty:$('eq').value.trim(),prices});$('dlg').close()
+  const it=items[cur];if(it)write(cur,{...it,name:$('en').value.trim()||it.name,qty:$('eq').value.trim()});$('dlg').close()
 };
 $('del').onclick=()=>{if($('del').textContent==='Eliminar')return $('del').textContent='¿Seguro?';write(cur,null);$('dlg').close()};
 $('finish').onclick=()=>Object.entries(items).filter(([,i])=>i.status==='cart').forEach(([id,i])=>write(id,{...i,status:'done'}));
@@ -186,12 +204,12 @@ function post(id,data){
   queue=job.catch(()=>{});return job
 }
 async function load(){
-  if(saving||document.hidden)return;
+  if(saving||document.hidden||document.activeElement.closest?.('li input,li select'))return;
   const before=changes;
   try{
     const r=await (await fetch(API+'?k='+encodeURIComponent(clave),{cache:'no-store'})).json();
     if(r.error){ready=false;askKey();$('msg').textContent='Clave incorrecta. Cierra y vuelve a abrir si no aparece la lista.';return}
-    if(saving||before!==changes)return;
+    if(saving||before!==changes||document.activeElement.closest?.('li input,li select'))return;
     items=r.items;ready=true;$('msg').textContent='';render()
   }catch(e){$('msg').textContent='Sin conexión. Reintentando…'}
 }
