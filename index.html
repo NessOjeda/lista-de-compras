@@ -63,6 +63,7 @@ footer{left:50%;right:auto;transform:translateX(-50%);bottom:16px;width:min(760p
 .htop{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.htop h1{margin:0}#scan{border:0;border-radius:99px;min-height:44px;color:var(--brand)}
 #rec{max-height:86vh}#rec input{width:100%}#rows{display:block}#rows li{border:1px solid var(--line);border-radius:18px;padding:12px;margin-top:10px}#rows select{width:100%;margin:6px 0}#rows small{color:var(--soft)}
 .chip{display:flex;border:1px solid var(--line);border-radius:99px;background:var(--card);overflow:hidden}.chips .chip button{border:0;border-radius:0}.chips .chip button+button{color:var(--red);padding:8px 16px;border-left:1px solid var(--line);font-size:20px}
+#dlg{max-height:86vh}#variants{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}#variants td{padding:8px 4px;border-top:1px solid var(--line)}#variants td:last-child{text-align:right;font-weight:800;color:var(--brand);white-space:nowrap}#em,#ep,#eu,#rows input{width:100%;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -81,7 +82,8 @@ footer{left:50%;right:auto;transform:translateX(-50%);bottom:16px;width:min(760p
 </footer>
 <dialog id="dlg">
 <label for="en">Producto</label><input id="en">
-<label for="eq">Cantidad</label><input id="eq">
+<label for="em">Marca</label><input id="em"><label for="ep">Presentación (500 g, 1 L, 5 unidades)</label><input id="ep"><label for="eq">Cantidad</label><input id="eq">
+<table id="variants"></table><label for="eu">Es el mismo que… (unir)</label><select id="eu"></select>
 <div class="row"><button id="del" style="color:var(--red)">Eliminar</button><button id="close">Cancelar</button><button id="save" class="main">Guardar</button></div>
 </dialog>
 <div id="toast" role="status" hidden><span></span><button type="button">Deshacer</button></div>
@@ -115,7 +117,7 @@ function card(id,it){
   const c=el('button',it.status==='cart'?'✓':'','check');
   c.setAttribute('aria-label',(it.status==='cart'?'Devolver a la lista: ':'Echar al carrito: ')+it.name);
   c.onclick=()=>write(id,{...items[id],status:it.status==='cart'?'pending':'cart'});
-  const name=el('button','','name'),[n,unit]=split(it.qty);name.append(el('b',cap(it.name)));if(unit)name.append(el('small',unit));name.onclick=()=>edit(id);
+  const name=el('button','','name'),[n,unit]=split(it.qty);name.append(el('b',cap(it.name)));const dt=it.det?.[storeOf(it)]||{},note=[unit,dt.m,dt.p].filter(Boolean).join(', ');if(note)name.append(el('small',note));name.onclick=()=>edit(id);
   const step=el('div','','step');
   const btn=(t,d,label)=>{const b=el('button',t);b.setAttribute('aria-label',label+' '+it.name);b.onclick=()=>{const [m,u]=split(items[id].qty);write(id,{...items[id],qty:[Math.max(m+d,Math.min(m,1)),u].join(' ').trim()})};return b};
   const minus=btn('−',-1,'Menos');minus.disabled=n<=1;
@@ -171,7 +173,7 @@ function show(){
   const t=$('fs').value,z=$('fz').value,list=results.filter(x=>(!t||x.tienda===t)&&(!z||size(x.nombre)?.t===z));
   $('found').replaceChildren();
   list.forEach(x=>{const b=el('button',''),n=el('span',cap(x.nombre));n.append(el('small',x.tienda));b.append(n,el('b',money(x.precio)));
-    b.onclick=()=>{const it=items[target];if(it)write(target,{...it,name:cap(x.nombre),qty:'1',store:x.tienda,prices:{[x.tienda]:x.precio}});$('find').close()};
+    b.onclick=()=>{const it=items[target];if(it)write(target,{...it,store:x.tienda,prices:{...it.prices,[x.tienda]:x.precio},det:{...it.det,[x.tienda]:{m:cap(x.nombre),p:size(x.nombre)?.t||''}}});$('find').close()};
     $('found').append(b)});
   if(results.length&&!list.length)$('found').append(el('p','No hay productos con esos filtros.'))
 }
@@ -196,17 +198,20 @@ $('photo').onchange=async()=>{
   const file=$('photo').files[0];$('photo').value='';if(!file)return;
   const turn=++scan;bill=[];$('rows').replaceChildren();$('rt').value='';$('rsave').disabled=true;$('rmsg').textContent='Leyendo la factura…';$('rec').showModal();
   try{
-    const r=await send({factura:await shrink(file)});
+    const r=await send({factura:await shrink(file),nombres:Object.values(items).map(i=>i.name)});
     if(turn!==scan)return;
     if(!r.productos){$('rmsg').textContent=r.error||'Falta actualizar Apps Script.';return}
     const t=cap(r.tienda||'');$('rt').value=stores().find(x=>key(t).includes(key(x)))||t;billDate=r.fecha||new Date().toISOString().slice(0,10);
     $('shops').replaceChildren(...stores().map(x=>new Option(x)));
+    const names=document.createElement('datalist');names.id='names';names.append(...Object.values(items).map(i=>new Option(cap(i.name))));$('rows').append(names);
     r.productos.forEach(x=>{
-      const li=el('li',''),sel=document.createElement('select'),price=document.createElement('input'),old=el('small','');
-      sel.append(new Option('No guardar',''),new Option('Agregar como nuevo','+'),...Object.entries(items).map(([id,it])=>new Option('Es: '+cap(it.name),id)));
-      sel.value=match(x.nombre)||'+';price.inputMode='numeric';price.value=Math.round(x.precio_unitario)||'';price.setAttribute('aria-label','Precio');
-      const prev=()=>{const it=items[sel.value],v=it&&(it.prices||{})[$('rt').value];old.textContent=v?'Precio anterior: '+money(v):''};sel.onchange=prev;prev();
-      li.append(el('b',cap(x.nombre)),sel,price,old);$('rows').append(li);bill.push({x,sel,price})
+      const li=el('li',''),old=el('small','');
+      const field=(value,label)=>{const e=document.createElement('input');e.value=value||'';e.placeholder=label;e.setAttribute('aria-label',label);li.append(e);return e};
+      li.append(el('small','En la factura: '+(x.texto||x.nombre)));
+      const found=same(x.nombre)||match(x.nombre),name=field(found?cap(items[found].name):cap(x.nombre),'Nombre general (vacío = no guardar)');name.setAttribute('list','names');
+      const brand=field(x.marca,'Marca'),pres=field(x.presentacion,'Presentación'),price=field(Math.round(x.precio_unitario)||'','Precio');price.inputMode='numeric';
+      const prev=()=>{const id=same(name.value),v=id&&(items[id].prices||{})[$('rt').value];old.textContent=v?'Precio anterior: '+money(v):''};name.onchange=prev;prev();
+      li.append(old);$('rows').append(li);bill.push({x,name,brand,pres,price})
     });
     $('rmsg').textContent=bill.length?'Compara con el papel y corrige lo que esté mal.':'No encontré productos. Toma otra foto con buena luz.';$('rsave').disabled=!bill.length
   }catch(e){if(turn===scan)$('rmsg').textContent='No se pudo leer. Intenta con otra foto.'}
@@ -215,11 +220,11 @@ $('rclose').onclick=()=>{scan++;$('rec').close()};
 $('rsave').onclick=async()=>{
   const shop=$('rt').value.trim();if(!shop){$('rmsg').textContent='Escribe la tienda.';return}
   $('rsave').disabled=true;const history=[];let ok=true;
-  for(const {x,sel,price} of bill){
-    const v=+price.value.replace(/\D/g,'');if(!sel.value||!v)continue;
-    const id=sel.value==='+'?crypto.randomUUID():sel.value,it=items[id]||{name:x.nombre,qty:String(x.cantidad||1),prices:{}};
-    ok=await write(id,{...it,store:shop,prices:{...it.prices,[shop]:v},status:'done'})&&ok;
-    history.push([billDate,shop,x.nombre,x.cantidad||1,v])
+  for(const {x,name,brand,pres,price} of bill){
+    const v=+price.value.replace(/\D/g,''),n=name.value.trim(),m=brand.value.trim(),q=pres.value.trim();if(!n||!v)continue;
+    const id=same(n)||crypto.randomUUID(),it=items[id]||{name:n,qty:String(x.cantidad||1),prices:{}};
+    ok=await write(id,{...it,store:shop,prices:{...it.prices,[shop]:v},det:{...it.det,[shop]:{m,p:q}},status:'done'})&&ok;
+    history.push([billDate,shop,x.texto||x.nombre,x.cantidad||1,v,cap(n),m,q])
   }
   try{if(history.length&&!(await send({historial:history})).ok)ok=false}catch(e){ok=false}
   if(ok)$('rec').close();else{$('rmsg').textContent='No todo se guardó. Toca Guardar otra vez.';$('rsave').disabled=false}
@@ -242,6 +247,8 @@ function render(){
 }
 async function write(id,data,quiet){
   if(data)data={...data,name:cap(data.name)};
+  const t=data?.store,v=t&&data.prices?.[t];
+  if(v){const d=data.det?.[t]||{},m=d.m||'',q=d.p||'';data.ops=[...(data.ops||[]).filter(o=>!(o.t===t&&((o.m===m&&o.p===q)||(!o.m&&!o.p)))),{t,m,p:q,v}]}
   if(!ready)return false;
   const old=items[id];
   if(data)items[id]=data;else delete items[id];
@@ -288,10 +295,27 @@ $('mic').onclick=()=>{
   rec.onend=()=>{if(!failed)mode(false)};
   rec.start()
 };
-function edit(id){cur=id;$('en').value=items[id].name;$('eq').value=items[id].qty||'';$('del').textContent='Eliminar';$('dlg').showModal()}
+const opsOf=it=>it.ops?.length?it.ops:Object.entries(it.prices||{}).map(([t,v])=>({t,v,m:it.det?.[t]?.m||'',p:it.det?.[t]?.p||''}));
+const same=(name,not)=>Object.keys(items).find(k=>k!==not&&key(items[k].name)===key(name));
+async function merge(from,to,base){
+  const a=items[from],b=base||items[to],rank=['pending','cart','done'];
+  const alias=key(a.name)===key(b.name)?'':cap(a.name);
+  const ok=await write(to,{...b,status:rank[Math.min(rank.indexOf(a.status),rank.indexOf(b.status))],prices:{...a.prices,...b.prices},det:{...a.det,...b.det},ops:[...opsOf(b),...opsOf(a).map(o=>({...o,m:o.m||alias}))]});
+  if(ok)await write(from,null)
+}
+function edit(id){
+  cur=id;const it=items[id],d=it.det?.[storeOf(it)]||{};$('en').value=it.name;$('em').value=d.m||'';$('ep').value=d.p||'';$('eq').value=it.qty||'';
+  $('eu').replaceChildren(new Option('No unir',''),...Object.entries(items).filter(([k])=>k!==id).map(([k,x])=>new Option(cap(x.name),k)));
+  $('variants').replaceChildren(...[...opsOf(it)].sort((a,b)=>a.v-b.v).map(o=>{const r=document.createElement('tr');r.append(el('td',[o.m,o.p].filter(Boolean).join(', ')||'Sin marca'),el('td',o.t),el('td',money(o.v)));return r}));
+  $('del').textContent='Eliminar';$('dlg').showModal()
+}
 $('close').onclick=()=>$('dlg').close();
 $('save').onclick=()=>{
-  const it=items[cur];if(it)write(cur,{...it,name:$('en').value.trim()||it.name,qty:$('eq').value.trim()});$('dlg').close()
+  const it=items[cur];$('dlg').close();if(!it)return;
+  const t=storeOf(it),next={...it,name:$('en').value.trim()||it.name,qty:$('eq').value.trim()};
+  if(t){next.store=t;next.det={...it.det,[t]:{m:$('em').value.trim(),p:$('ep').value.trim()}}}
+  const other=$('eu').value||same(next.name,cur);
+  if(other){items[cur]=next;merge(cur,other)}else write(cur,next)
 };
 $('del').onclick=()=>{if($('del').textContent==='Eliminar')return $('del').textContent='¿Seguro?';write(cur,null);$('dlg').close()};
 $('finish').onclick=()=>Object.entries(items).filter(([,i])=>i.status==='cart').forEach(([id,i])=>write(id,{...i,status:'done'}));
